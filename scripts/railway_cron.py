@@ -118,6 +118,13 @@ def main() -> int:
             LOG.info("Dry-run succeeded. Telegram publishing remains disabled.")
             return 0
 
+        # Growth analytics is best-effort and must never block scheduled news.
+        if os.environ.get("GROWTH_METRICS", "true").lower() == "true":
+            try:
+                subprocess.run([sys.executable, "-m", "scripts.growth_metrics"],
+                               check=False, timeout=40)
+            except (OSError, subprocess.TimeoutExpired):
+                LOG.warning("Growth sampling skipped")
         before = last_publication(path)
         run_command("-m", "scripts.publish_longread", "--live")
         after = last_publication(path)
