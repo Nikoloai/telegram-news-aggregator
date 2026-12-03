@@ -169,12 +169,12 @@ class TopicFilter:
         if not russia_related:
             excluded.append("not_russia_related")
         accepted = bool(topics) and russia_related and not (excluded and not topics)
-        if accepted and regional and is_low_value_regional(item.title, clean_html(item.description)):
-            accepted = False
-            excluded.append("regional_low_value")
         if accepted and is_routine_incident(item.title, clean_html(item.description), topics):
             accepted = False
             excluded.append("routine_minor_incident")
+        if accepted and regional and is_low_value_regional(item.title, clean_html(item.description)):
+            accepted = False
+            excluded.append("regional_low_value")
         if accepted and regional:
             topics.append('kaliningrad')
         return TopicMatch(
