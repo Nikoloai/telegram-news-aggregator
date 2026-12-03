@@ -100,6 +100,60 @@ def is_routine_incident(title: str, body: str, topics: list[str]) -> bool:
                 or PUBLIC_ACCOUNTABILITY.search(f'{title} {body}'))
 
 
+
+# Regional news must have concrete public significance, not merely a local
+# place name, a police press release or a quote from an official.
+REGIONAL_LOW_VALUE = re.compile(
+    r'дтп|авари|пожар|возгоран|задымлен|прорыв|отключ|без (?:света|воды|отопления)|'
+    r'сгорел|столкнул|сбил[аи]?|погода|прогноз погоды|голол[её]д|'
+    r'афиш|фестивал|концерт|выставк|ярмарк|субботник|'
+    r'украси[лт]|праздничн|открыли (?:сквер|площадк|выставк)|'
+    r'украл|краж|похитил|магазинн.*вор|мошенник|дебош|драк|'
+    r'задержал.*(?:пьян|нетрезв)|пропал.*(?:кот|собак)|'
+    r'перекроют|перекрыли|измен.*маршрут|ремонт.*(?:улиц|дорог|двор)',
+    re.IGNORECASE,
+)
+REGIONAL_SUBSTANCE = re.compile(
+    r'коррупц|взятк|хищен.*(?:бюджет|государств|муниципаль)|'
+    r'госзакуп|госконтракт|бюджет|тариф|законопроект|'
+    r'политзаключ|иноагент|цензур|пытк|репресси|'
+    r'(?:арест|задерж|приговор|обыск|преследован)\w*.{0,65}(?:журналист|активист|депутат|чиновник|министр|губернатор)|'
+    r'(?:журналист|активист|депутат|чиновник|министр|губернатор)\w*.{0,65}(?:арест|задерж|приговор|обыск|преследован)|'
+    r'(?:губернатор|правительств|дум[аы]|депутат|администрац)\w*.{0,75}'
+    r'(?:утверд|отмен|запрет|повыс|сниз|выдел|сократ|назнач|увол|принял|принял[аи]|решил|постанов|обязал|разреш|отказ)|'
+    r'землепольз|градостро|застройк|халатност|'
+    r'(?:власт|чиновник)\w*.{0,60}(?:игнорировал|скрыл|фальсифиц|наруш)',
+    re.IGNORECASE,
+)
+REGIONAL_URGENT = re.compile(
+    r'воздушн\w*\s+тревог|беспилотн\w*\s+опасност|'
+    r'(?:атак|обстрел)\w*.{0,65}(?:бпла|дрон|беспилот|ракет|балтийск|калининград)|'
+    r'(?:бпла|дрон|беспилот|ракет)\w*.{0,65}(?:атак|обстрел|сбит|угроз)|'
+    r'режим чс|эвакуац|массов\w*\s+отравлен',
+    re.IGNORECASE,
+)
+REGIONAL_MAJOR = re.compile(
+    r'масштабн|массов|режим чс|эвакуац|'
+    r'(?:сотн|тысяч)\w*\s+(?:человек|жител|абонент|дом)|'
+    r'(?:несколько районов|несколько населенных пунктов|весь город).{0,80}'
+    r'(?:без света|без воды|без отопления|обесточ|отключ|остал)|'
+    r'(?:1[0-9]|[2-9][0-9]|[1-9][0-9]{2,})\s+(?:человек|жител|погиб|пострада|ранен)|'
+    r'крупн\w*\s+(?:авари|пожар)|'
+    r'(?:больниц|школ|детск\w*\s+сад).{0,80}(?:эвакуац|закрыт|без отопления|массов)',
+    re.IGNORECASE,
+)
+
+
+def is_low_value_regional(title: str, body: str) -> bool:
+    """Conservative headline/description gate; no geography-only exception."""
+    if not REGIONAL_LOW_VALUE.search(title):
+        return False
+    combined = f"{title} {body}"
+    return not (REGIONAL_SUBSTANCE.search(combined)
+                or REGIONAL_URGENT.search(combined)
+                or REGIONAL_MAJOR.search(combined))
+
+
 class TopicFilter:
     """Rule-based MVP boundary with a stable interface for a future classifier."""
 
@@ -115,6 +169,9 @@ class TopicFilter:
         if not russia_related:
             excluded.append("not_russia_related")
         accepted = bool(topics) and russia_related and not (excluded and not topics)
+        if accepted and regional and is_low_value_regional(item.title, clean_html(item.description)):
+            accepted = False
+            excluded.append("regional_low_value")
         if accepted and is_routine_incident(item.title, clean_html(item.description), topics):
             accepted = False
             excluded.append("routine_minor_incident")
