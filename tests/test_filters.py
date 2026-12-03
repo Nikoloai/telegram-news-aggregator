@@ -109,3 +109,31 @@ def test_political_and_repression_news_not_blocked_by_incident_gate():
     result = TopicFilter().match(item)
     assert result.accepted
     assert "repression" in result.topics
+
+
+def test_regional_gate_rejects_generic_police_and_municipal_news():
+    cases = (
+        ("В Калининграде погиб водитель в ДТП", "Полиция расследует происшествие."),
+        ("В Калининграде суд рассмотрел кражу из магазина", ""),
+        ("Администрация Калининграда объявила праздничный концерт", ""),
+        ("В Калининграде перекроют улицу", "Администрация сообщила об изменении маршрута."),
+        ("В Калининграде пожар в квартире", "Следственный комитет начал проверку."),
+    )
+    for title, description in cases:
+        result = TopicFilter().match(FeedItem("Test", title, "https://example.org/local",
+                                              description=description))
+        assert not result.accepted, title
+
+
+def test_regional_gate_preserves_policy_and_major_incidents():
+    cases = (
+        ("В Калининграде губернатор утвердил новые тарифы", ""),
+        ("В Калининграде пожар на объекте", "Выявлена халатность чиновников."),
+        ("В Калининграде авария на теплотрассе", "Несколько районов остались без отопления."),
+        ("В Калининграде суд вынес приговор по делу о взятке", ""),
+        ("В Калининграде объявили беспилотную опасность", ""),
+    )
+    for title, description in cases:
+        result = TopicFilter().match(FeedItem("Test", title, "https://example.org/major",
+                                              description=description))
+        assert result.accepted, title
