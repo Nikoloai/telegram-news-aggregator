@@ -8,7 +8,10 @@ from pathlib import Path
 
 from aggregator.longreads import LongreadPublisher, publish_due
 from aggregator.storage import Storage
-from aggregator.telegram import TelegramClient
+from aggregator.telegram import TelegramClient, is_transient
+
+# EX_TEMPFAIL: nothing was sent; the next hourly run will try again.
+TEMPORARY_FAILURE = 75
 
 
 def main() -> int:
@@ -24,7 +27,14 @@ def main() -> int:
         if args.live:
             if not token or channel != '@GVOZDIchKAAA':
                 raise ValueError('Expected channel and bot token required')
-            access = TelegramClient(token).check_channel_access(channel)
+            try:
+                access = TelegramClient(token).check_channel_access(channel)
+            except Exception as error:
+                if not is_transient(error):
+                    raise
+                # Pre-flight read only: no page or announcement was attempted.
+                print(f'Longread check skipped: Telegram temporarily unavailable ({type(error).__name__}).')
+                return TEMPORARY_FAILURE
             if access.username != 'tnews_aggregator_bot' or not access.can_post_messages:
                 raise ValueError('Unexpected bot identity or missing posting permission')
             publisher = LongreadPublisher(storage, token, channel)

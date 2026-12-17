@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import json
+import time
 from html import unescape
 from bs4 import BeautifulSoup
 from dataclasses import dataclass
@@ -26,10 +27,33 @@ class TelegramChannel:
 
 
 class TelegramAPIError(RuntimeError):
-    def __init__(self, method: str, status_code: int):
+    def __init__(self, method: str, status_code: int, retry_after: int | None = None):
         super().__init__(f"Telegram API {method} вернул HTTP {status_code}")
         self.method = method
         self.status_code = status_code
+        self.retry_after = retry_after
+
+
+# Read-only calls (getMe, getChatMember, getUpdates) are safe to repeat.
+READ_ATTEMPTS = 3
+READ_BACKOFF_SECONDS = (2, 5)
+MAX_RETRY_AFTER_SECONDS = 10
+_sleep = time.sleep
+
+
+def is_transient(exc: BaseException) -> bool:
+    """A network blip, rate limit or Telegram-side 5xx, not a broken token or channel."""
+    if isinstance(exc, TelegramAPIError):
+        return exc.status_code == 429 or exc.status_code >= 500
+    return isinstance(exc, (requests.ConnectionError, requests.Timeout))
+
+
+def _retry_after(response: requests.Response) -> int | None:
+    try:
+        value = response.json().get("parameters", {}).get("retry_after")
+    except (ValueError, AttributeError):
+        return None
+    return int(value) if isinstance(value, (int, float)) else None
 
 
 class TelegramClient:
@@ -40,6 +64,21 @@ class TelegramClient:
         self.timeout = timeout
 
     def _request_result(self, method: str, **params: object) -> object:
+        for attempt in range(READ_ATTEMPTS):
+            try:
+                return self._request_once(method, **params)
+            except (TelegramAPIError, requests.ConnectionError, requests.Timeout) as exc:
+                if not is_transient(exc) or attempt == READ_ATTEMPTS - 1:
+                    raise
+                delay = READ_BACKOFF_SECONDS[min(attempt, len(READ_BACKOFF_SECONDS) - 1)]
+                if isinstance(exc, TelegramAPIError) and exc.retry_after:
+                    delay = min(max(delay, exc.retry_after), MAX_RETRY_AFTER_SECONDS)
+                LOGGER.warning("Telegram %s временно недоступен (%s), повтор через %d с",
+                               method, type(exc).__name__, delay)
+                _sleep(delay)
+        raise AssertionError("unreachable")
+
+    def _request_once(self, method: str, **params: object) -> object:
         response = requests.get(
             f"{self._base_url}/{method}",
             params=params,
@@ -48,7 +87,7 @@ class TelegramClient:
         try:
             response.raise_for_status()
         except requests.HTTPError as exc:
-            raise TelegramAPIError(method, response.status_code) from exc
+            raise TelegramAPIError(method, response.status_code, _retry_after(response)) from exc
         payload = response.json()
         if not payload.get("ok"):
             raise RuntimeError(f"Telegram API отклонил метод {method}")
