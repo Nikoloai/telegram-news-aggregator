@@ -4,7 +4,10 @@ import logging
 import os
 import sys
 
-from aggregator.telegram import TelegramAPIError, TelegramClient
+from aggregator.telegram import TelegramAPIError, TelegramClient, is_transient
+
+# EX_TEMPFAIL: Telegram is briefly unreachable; the next hourly run will try again.
+TEMPORARY_FAILURE = 75
 
 
 def main() -> int:
@@ -19,7 +22,29 @@ def main() -> int:
         _, username = TelegramClient(token).get_identity()
         logging.info("Telegram token accepted: bot=@%s", username)
         access = TelegramClient(token).check_channel_access(channel)
-    except TelegramAPIError as exc:
+    except Exception as exc:
+        if not is_transient(exc):
+            return _report_failure(exc, token)
+        logging.warning(
+            "Telegram временно недоступен (%s) после повторов; этот запуск пропущен",
+            type(exc).__name__,
+        )
+        return TEMPORARY_FAILURE
+    logging.info(
+        "Telegram bot=@%s channel=%s status=%s can_post_messages=%s",
+        access.username,
+        channel,
+        access.status,
+        str(access.can_post_messages).lower(),
+    )
+    if not access.can_post_messages:
+        logging.error("Бот не имеет права публиковать сообщения в канале")
+        return 1
+    return 0
+
+
+def _report_failure(exc: Exception, token: str) -> int:
+    if isinstance(exc, TelegramAPIError):
         logging.error(
             "Проверка Telegram не удалась: method=%s http_status=%s",
             exc.method,
@@ -39,23 +64,11 @@ def main() -> int:
                         discovered.username or "(private)",
                     )
         return 1
-    except Exception as exc:
-        logging.error(
-            "Проверка Telegram не удалась (%s). Проверьте TELEGRAM_BOT_TOKEN в GitHub Secrets",
-            type(exc).__name__,
-        )
-        return 1
-    logging.info(
-        "Telegram bot=@%s channel=%s status=%s can_post_messages=%s",
-        access.username,
-        channel,
-        access.status,
-        str(access.can_post_messages).lower(),
+    logging.error(
+        "Проверка Telegram не удалась (%s). Проверьте TELEGRAM_BOT_TOKEN в переменных Railway",
+        type(exc).__name__,
     )
-    if not access.can_post_messages:
-        logging.error("Бот не имеет права публиковать сообщения в канале")
-        return 1
-    return 0
+    return 1
 
 
 if __name__ == "__main__":

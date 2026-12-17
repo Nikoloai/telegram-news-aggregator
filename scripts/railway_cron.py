@@ -76,8 +76,20 @@ def ensure_state(path: Path) -> None:
         temp_path.unlink(missing_ok=True)
 
 
+# A pre-flight step exits with EX_TEMPFAIL when Telegram is briefly unreachable
+# after retries. Nothing was published, so this hour is skipped without marking
+# the Railway deployment as crashed; the next hourly run tries again.
+TEMPORARY_FAILURE = 75
+
+
+class TemporarySkip(Exception):
+    pass
+
+
 def run_command(*argv: str) -> None:
     result = subprocess.run([sys.executable, *argv], check=False)
+    if result.returncode == TEMPORARY_FAILURE:
+        raise TemporarySkip(" ".join(argv))
     if result.returncode:
         raise RuntimeError("One news pipeline command failed (exit %d)" % result.returncode)
 
@@ -133,6 +145,10 @@ def main() -> int:
             return 0
         run_command("main.py", "--scheduled-release", "--max-items", "1")
         LOG.info("Scheduled-release run complete")
+        return 0
+    except TemporarySkip as skipped:
+        LOG.warning("Telegram temporarily unavailable during %s; skipped this hour, nothing published",
+                    skipped)
         return 0
     except (OSError, ValueError, RuntimeError, requests.RequestException, sqlite3.DatabaseError) as error:
         LOG.error("Safe stop (%s): %s", type(error).__name__, str(error))

@@ -26,3 +26,9 @@ For the 2026-11-19 incident, the one-off publisher used for post #1002 inadverte
 ## Verified integration smoke test, 2026-11-19
 
 At 23:05 UTC, a fresh-GitHub-build cron run used a disposable SQLite state copy, exercised actual RSS sources and OpenAI generation, and returned `collected=177`, `previews=2`, `validation_failed=1`, `sent=0` (expected for dry run). This was a meaningful integration smoke, **not** an end-to-end live Telegram send. The full live publisher must be restored with a **new commit/build** and checked again; a plain config redeploy may execute the previous command.
+
+## Brief Telegram outages (Dec 2026)
+
+Read-only Telegram calls (`getMe`, `getChatMember`, `getUpdates`) now retry up to three times on timeouts, connection resets, HTTP 429 and 5xx. If Telegram is still unreachable, the pre-flight step exits with 75 and `railway_cron` logs `Telegram temporarily unavailable during ...; skipped this hour, nothing published` and exits 0, so Railway no longer reports a crash for a one-hour network blip. A revoked token, a removed bot or any other error still exits 1 (`Safe stop ...`).
+
+When a crash email still arrives, open that run's deploy logs and look for `Safe stop`, `Проверка Telegram не удалась`, `Longread stopped safely` or `Traceback`.
