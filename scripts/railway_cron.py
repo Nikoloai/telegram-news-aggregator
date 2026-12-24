@@ -17,7 +17,10 @@ from pathlib import Path
 
 import requests
 
+from scripts.longread_queue import QueueUnavailable, stage_main_queue
+
 LOG = logging.getLogger("railway_cron")
+STATE_PATH = Path("/data/state.db")
 STATE_SOURCE = (
     "https://raw.githubusercontent.com/"
     "Nikoloai/telegram-news-aggregator/state/data/state.db"
@@ -103,17 +106,32 @@ def last_publication(path: Path) -> str | None:
         conn.close()
 
 
+def publish_queued_longread(state: Path) -> bool:
+    with tempfile.TemporaryDirectory(prefix="railway-longreads-") as folder:
+        content = Path(folder)
+        try:
+            revision, count = stage_main_queue(content)
+        except QueueUnavailable as error:
+            LOG.warning("Longread queue unavailable. Skipping longreads this run: %s", error)
+            return False
+        LOG.info("Loaded longread queue from GitHub main: commit=%s entries=%d", revision, count)
+        before = last_publication(state)
+        run_command("-m", "scripts.publish_longread", "--live", "--content-root", str(content))
+        return before != last_publication(state)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--live", action="store_true", help="Enable actual publication")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    path = Path(os.environ.get("STATE_DB", "/data/state.db"))
-    if path.resolve() != Path("/data/state.db"):
+    path = Path(os.environ.get("STATE_DB", str(STATE_PATH))).resolve()
+    if path != STATE_PATH:
         LOG.error("Unexpected STATE_DB path; refusing publication")
         return 1
     try:
         ensure_state(path)
+        os.environ["STATE_DB"] = str(path)
         if not os.environ.get("TELEGRAM_BOT_TOKEN") or not os.environ.get("LLM_API_KEY"):
             raise RuntimeError("Publisher secrets are not configured")
         if os.environ.get("TELEGRAM_CHANNEL") != "@GVOZDIchKAAA":
@@ -130,19 +148,17 @@ def main() -> int:
             LOG.info("Dry-run succeeded. Telegram publishing remains disabled.")
             return 0
 
-        # Growth analytics is best-effort and must never block scheduled news.
+        if publish_queued_longread(path):
+            LOG.info("Longread published; skip ordinary news this invocation.")
+            return 0
+
+        # Growth analytics follows the priority check for scheduled longreads.
         if os.environ.get("GROWTH_METRICS", "true").lower() == "true":
             try:
                 subprocess.run([sys.executable, "-m", "scripts.growth_metrics"],
                                check=False, timeout=40)
             except (OSError, subprocess.TimeoutExpired):
                 LOG.warning("Growth sampling skipped")
-        before = last_publication(path)
-        run_command("-m", "scripts.publish_longread", "--live")
-        after = last_publication(path)
-        if before != after:
-            LOG.info("Longread published; skip ordinary news this invocation.")
-            return 0
         run_command("main.py", "--scheduled-release", "--max-items", "1")
         LOG.info("Scheduled-release run complete")
         return 0

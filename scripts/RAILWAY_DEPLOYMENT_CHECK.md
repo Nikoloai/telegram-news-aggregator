@@ -7,6 +7,14 @@ Normal production configuration for the existing `news-publisher` service:
 - Predeploy: `python -m pytest -q`
 - State: persistent SQLite volume `/data/state.db`
 - Channel: `@GVOZDIchKAAA`
+- Watch Paths: `**` followed by `!/content/longreads/**`. Code changes trigger deployments.
+
+The hourly run logs `Loaded longread queue from GitHub main` with the source commit
+and entry count. A content-only commit is picked up by the running service without
+a deployment. If GitHub or queue validation fails, the run logs
+`Longread queue unavailable`, skips the longread for that hour, and continues
+with ordinary news. The next hourly run reads the queue again. Verify that a public
+release has a Telegram message ID and a Telegraph URL in the publication receipt.
 
 **Do not interpret a Railway deploy SUCCESS as proof of a news publication.** Check the runtime logs after the next scheduled invocation for `Persistent state verified`, `Telegram bot=...`, successful RSS fetches, and `Scheduled-release run complete`. Then inspect the `Итог` counters. `sent=0` may correctly mean no eligible daytime slot and is not proof of LLM/content success.
 

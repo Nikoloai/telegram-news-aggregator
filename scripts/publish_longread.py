@@ -18,6 +18,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description='Publish at most one approved longread')
     parser.add_argument('--live', action='store_true', help='Required for external writes')
     parser.add_argument('--immediate', action='store_true', help='Only explicit publish_immediately queue entries')
+    parser.add_argument('--content-root', type=Path, default=Path('content/longreads'),
+                        help='Directory containing the validated longread snapshot')
     args = parser.parse_args()
     storage = Storage(os.getenv('STATE_DB', 'data/state.db'))
     try:
@@ -38,7 +40,7 @@ def main() -> int:
             if access.username != 'tnews_aggregator_bot' or not access.can_post_messages:
                 raise ValueError('Unexpected bot identity or missing posting permission')
             publisher = LongreadPublisher(storage, token, channel)
-        receipt = publish_due(Path('content/longreads'), storage, publisher, datetime.now(timezone.utc),
+        receipt = publish_due(args.content_root, storage, publisher, datetime.now(timezone.utc),
                               args.immediate, int(os.getenv('DAILY_POST_LIMIT', '10')))
         if receipt:
             safe = {key: value for key, value in receipt.items()

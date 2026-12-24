@@ -10,6 +10,7 @@ import requests
 from aggregator import telegram as telegram_module
 from aggregator.telegram import TelegramAPIError, TelegramClient, is_transient
 from scripts import check_telegram_access, railway_cron
+from scripts.longread_queue import QueueUnavailable
 
 
 class Reply:
@@ -88,7 +89,7 @@ def test_access_check_still_fails_on_revoked_token(monkeypatch, sleeps) -> None:
     assert check_telegram_access.main() == 1
 
 
-def cron_env(monkeypatch, codes: list[int]) -> list[list[str]]:
+def cron_env(monkeypatch, tmp_path, codes: list[int]) -> list[list[str]]:
     commands: list[list[str]] = []
     results = iter(codes)
 
@@ -100,8 +101,11 @@ def cron_env(monkeypatch, codes: list[int]) -> list[list[str]]:
     monkeypatch.setattr(railway_cron.subprocess, "run", fake_run)
     monkeypatch.setattr(railway_cron, "ensure_state", lambda path: None)
     monkeypatch.setattr(railway_cron, "last_publication", lambda path: "same")
+    monkeypatch.setattr(railway_cron, "stage_main_queue", lambda folder: ("a" * 40, 1))
     monkeypatch.setattr("sys.argv", ["railway_cron", "--live"])
-    monkeypatch.setenv("STATE_DB", "/data/state.db")
+    state = tmp_path / "state.db"
+    monkeypatch.setattr(railway_cron, "STATE_PATH", state)
+    monkeypatch.setenv("STATE_DB", str(state))
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "secret")
     monkeypatch.setenv("LLM_API_KEY", "key")
     monkeypatch.setenv("TELEGRAM_CHANNEL", "@GVOZDIchKAAA")
@@ -110,18 +114,51 @@ def cron_env(monkeypatch, codes: list[int]) -> list[list[str]]:
     return commands
 
 
-def test_cron_skips_hour_without_crash_when_telegram_is_briefly_down(monkeypatch) -> None:
-    commands = cron_env(monkeypatch, [railway_cron.TEMPORARY_FAILURE])
+def test_cron_skips_hour_without_crash_when_telegram_is_briefly_down(monkeypatch, tmp_path) -> None:
+    commands = cron_env(monkeypatch, tmp_path, [railway_cron.TEMPORARY_FAILURE])
     assert railway_cron.main() == 0
     assert commands == [["-m", "scripts.check_telegram_access"]]  # nothing published
 
 
-def test_cron_skips_hour_when_longread_preflight_is_briefly_down(monkeypatch) -> None:
-    commands = cron_env(monkeypatch, [0, railway_cron.TEMPORARY_FAILURE])
+def test_cron_skips_hour_when_longread_preflight_is_briefly_down(monkeypatch, tmp_path) -> None:
+    commands = cron_env(monkeypatch, tmp_path, [0, railway_cron.TEMPORARY_FAILURE])
     assert railway_cron.main() == 0
     assert ["main.py", "--scheduled-release", "--max-items", "1"] not in commands
 
 
-def test_cron_still_fails_closed_on_real_errors(monkeypatch) -> None:
-    cron_env(monkeypatch, [1])
+def test_cron_still_fails_closed_on_real_errors(monkeypatch, tmp_path) -> None:
+    cron_env(monkeypatch, tmp_path, [1])
     assert railway_cron.main() == 1
+
+
+def test_cron_does_not_publish_a_stale_longread_when_github_is_unavailable(monkeypatch, tmp_path, caplog):
+    commands = cron_env(monkeypatch, tmp_path, [0, 0])
+
+    def unavailable(_):
+        raise QueueUnavailable("GitHub timed out")
+
+    monkeypatch.setattr(railway_cron, "stage_main_queue", unavailable)
+    assert railway_cron.main() == 0
+    assert commands == [
+        ["-m", "scripts.check_telegram_access"],
+        ["main.py", "--scheduled-release", "--max-items", "1"],
+    ]
+    assert "Longread queue unavailable" in caplog.text
+
+
+def test_cron_sends_only_the_longread_when_a_new_snapshot_has_a_due_article(monkeypatch, tmp_path):
+    commands = cron_env(monkeypatch, tmp_path, [0, 0])
+    folders = []
+    stamps = iter(["before", "after"])
+
+    def stage(folder):
+        folders.append(str(folder))
+        return "a" * 40, 1
+
+    monkeypatch.setattr(railway_cron, "stage_main_queue", stage)
+    monkeypatch.setattr(railway_cron, "last_publication", lambda path: next(stamps))
+    assert railway_cron.main() == 0
+    assert commands == [
+        ["-m", "scripts.check_telegram_access"],
+        ["-m", "scripts.publish_longread", "--live", "--content-root", folders[0]],
+    ]
