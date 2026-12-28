@@ -139,6 +139,14 @@
     "publish_at": "2026-12-24T22:21:37+03:00",
     "approved": true,
     "publish_immediately": false
+  },
+  {
+    "slug": "zheleznodorozhny-sewage-delays-2026-12",
+    "article": "18-zheleznodorozhny-sewage-delays.md",
+    "announcement": "18-zheleznodorozhny-sewage-delays-teaser.txt",
+    "publish_at": "2026-12-30T18:00:00+03:00",
+    "approved": true,
+    "publish_immediately": false
   }
 ]
 
