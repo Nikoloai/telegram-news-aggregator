@@ -147,6 +147,14 @@
     "publish_at": "2026-12-30T18:00:00+03:00",
     "approved": true,
     "publish_immediately": false
+  },
+  {
+    "slug": "small-business-tax-thresholds-2027-01",
+    "article": "19-small-business-tax-thresholds.md",
+    "announcement": "19-small-business-tax-thresholds-teaser.txt",
+    "publish_at": "2027-01-03T18:00:00+03:00",
+    "approved": true,
+    "publish_immediately": false
   }
 ]
 
